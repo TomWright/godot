@@ -53,6 +53,8 @@
 #include "spaces/jolt_space_3d.h"
 #include "spaces/jolt_temp_allocator.h"
 
+#include <Jolt/Physics/StateRecorderImpl.h>
+
 JoltPhysicsServer3D::JoltPhysicsServer3D(bool p_on_separate_thread) :
 		on_separate_thread(p_on_separate_thread) {
 	singleton = this;
@@ -212,6 +214,59 @@ bool JoltPhysicsServer3D::space_is_active(RID p_space) const {
 	ERR_FAIL_NULL_V(space, false);
 
 	return active_spaces.has(space);
+}
+
+void JoltPhysicsServer3D::space_step(RID p_space, real_t p_delta) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+	ERR_FAIL_COND_MSG(active_spaces.has(space), "Cannot manually step a space that is actively being stepped by the engine. Deactivate it first with space_set_active(space, false).");
+
+	job_system->pre_step();
+	space->step((float)p_delta);
+	job_system->post_step();
+}
+
+void JoltPhysicsServer3D::space_flush_queries(RID p_space) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL(space);
+
+	flushing_queries = true;
+	space->call_queries();
+	flushing_queries = false;
+}
+
+int JoltPhysicsServer3D::space_get_last_process_info(RID p_space, PS3DE::ProcessInfo p_info) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, 0);
+
+	return 0;
+}
+
+PackedByteArray JoltPhysicsServer3D::space_save_state(RID p_space) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, PackedByteArray());
+
+	JPH::StateRecorderImpl recorder;
+	space->get_physics_system().SaveState(recorder);
+
+	std::string data = recorder.GetData();
+	PackedByteArray result;
+	result.resize(data.size());
+	memcpy(result.ptrw(), data.data(), data.size());
+
+	return result;
+}
+
+bool JoltPhysicsServer3D::space_restore_state(RID p_space, const PackedByteArray &p_state) {
+	JoltSpace3D *space = space_owner.get_or_null(p_space);
+	ERR_FAIL_NULL_V(space, false);
+	ERR_FAIL_COND_V(p_state.is_empty(), false);
+
+	JPH::StateRecorderImpl recorder;
+	recorder.WriteBytes(p_state.ptr(), p_state.size());
+	recorder.Rewind();
+
+	return space->get_physics_system().RestoreState(recorder);
 }
 
 void JoltPhysicsServer3D::space_set_param(RID p_space, PS3DE::SpaceParameter p_param, real_t p_value) {

@@ -238,6 +238,12 @@ public:
 	EXBIND2(space_set_active, RID, bool)
 	EXBIND1RC(bool, space_is_active, RID)
 
+	EXBIND2(space_step, RID, real_t)
+	EXBIND1(space_flush_queries, RID)
+	EXBIND2R(int, space_get_last_process_info, RID, PS3DE::ProcessInfo)
+	EXBIND1R(PackedByteArray, space_save_state, RID)
+	EXBIND2R(bool, space_restore_state, RID, const PackedByteArray &)
+
 	EXBIND3(space_set_param, RID, PS3DE::SpaceParameter, real_t)
 	EXBIND2RC(real_t, space_get_param, RID, PS3DE::SpaceParameter)
 

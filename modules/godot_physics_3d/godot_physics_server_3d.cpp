@@ -175,6 +175,28 @@ bool GodotPhysicsServer3D::space_is_active(RID p_space) const {
 	return active_spaces.has(space);
 }
 
+void GodotPhysicsServer3D::space_step(RID p_space, real_t p_delta) {
+	WARN_PRINT_ONCE("space_step() is not supported by the Godot Physics backend.");
+}
+
+void GodotPhysicsServer3D::space_flush_queries(RID p_space) {
+	WARN_PRINT_ONCE("space_flush_queries() is not supported by the Godot Physics backend.");
+}
+
+int GodotPhysicsServer3D::space_get_last_process_info(RID p_space, PS3DE::ProcessInfo p_info) {
+	return 0;
+}
+
+PackedByteArray GodotPhysicsServer3D::space_save_state(RID p_space) {
+	WARN_PRINT_ONCE("space_save_state() is not supported by the Godot Physics backend.");
+	return PackedByteArray();
+}
+
+bool GodotPhysicsServer3D::space_restore_state(RID p_space, const PackedByteArray &p_state) {
+	WARN_PRINT_ONCE("space_restore_state() is not supported by the Godot Physics backend.");
+	return false;
+}
+
 void GodotPhysicsServer3D::space_set_param(RID p_space, PS3DE::SpaceParameter p_param, real_t p_value) {
 	GodotSpace3D *space = space_owner.get_or_null(p_space);
 	ERR_FAIL_NULL(space);

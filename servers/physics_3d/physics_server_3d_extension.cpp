@@ -166,6 +166,12 @@ void PhysicsServer3DExtension::_bind_methods() {
 	GDVIRTUAL_BIND(_space_set_active, "space", "active");
 	GDVIRTUAL_BIND(_space_is_active, "space");
 
+	GDVIRTUAL_BIND(_space_step, "space", "delta");
+	GDVIRTUAL_BIND(_space_flush_queries, "space");
+	GDVIRTUAL_BIND(_space_get_last_process_info, "space", "process_info");
+	GDVIRTUAL_BIND(_space_save_state, "space");
+	GDVIRTUAL_BIND(_space_restore_state, "space", "state");
+
 	GDVIRTUAL_BIND(_space_set_param, "space", "param", "value");
 	GDVIRTUAL_BIND(_space_get_param, "space", "param");
 
