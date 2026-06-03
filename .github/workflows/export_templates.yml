@@ -1,0 +1,415 @@
+name: 📦 Build Engine & Export Templates
+on:
+  workflow_dispatch:
+    inputs:
+      build-debug-templates:
+        description: Also build debug templates
+        type: boolean
+        default: true
+
+env:
+  SCONS_FLAGS: module_mono_enabled=yes module_text_server_fb_enabled=yes
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Linux
+  # ---------------------------------------------------------------------------
+  linux:
+    runs-on: ubuntu-22.04
+    name: 🐧 ${{ matrix.name }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Linux Editor
+            cache-name: linux-editor-mono
+            target: editor
+            bin: ./bin/godot.linuxbsd.editor.x86_64.mono
+            build-mono: true
+
+          - name: Linux Template (Release)
+            cache-name: linux-template-release-mono
+            target: template_release
+            bin: ./bin/godot.linuxbsd.template_release.x86_64.mono
+
+          - name: Linux Template (Debug)
+            cache-name: linux-template-debug-mono
+            target: template_debug
+            bin: ./bin/godot.linuxbsd.template_debug.x86_64.mono
+            debug-template: true
+
+    steps:
+      - name: Skip debug template if not requested
+        if: matrix.debug-template && !inputs.build-debug-templates
+        run: echo "SKIP=true" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        if: env.SKIP != 'true'
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Setup dependencies
+        if: env.SKIP != 'true'
+        run: sudo apt-get update && sudo apt-get install libwayland-bin
+
+      - name: Free disk space on runner
+        if: env.SKIP != 'true'
+        run: |
+          echo "Disk usage before:" && df -h
+          sudo rm -rf /usr/local/lib/android
+          echo "Disk usage after:" && df -h
+
+      - name: Restore Godot build cache
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: ${{ matrix.cache-name }}
+        continue-on-error: true
+
+      - name: Setup Python and SCons
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-deps
+
+      - name: Setup .NET SDK
+        if: env.SKIP != 'true'
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Download pre-built AccessKit
+        if: env.SKIP != 'true'
+        shell: sh
+        id: accesskit-sdk
+        run: |
+          if python ./misc/scripts/install_accesskit.py; then
+            echo "ACCESSKIT_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::AccessKit SDK installation failed, building without AccessKit support."
+            echo "ACCESSKIT_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compilation
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: ${{ env.SCONS_FLAGS }} accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }}
+          platform: linuxbsd
+          target: ${{ matrix.target }}
+
+      - name: Save Godot build cache
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: ${{ matrix.cache-name }}
+        continue-on-error: true
+
+      - name: Generate C# glue
+        if: env.SKIP != 'true' && matrix.build-mono
+        run: ${{ matrix.bin }} --headless --generate-mono-glue ./modules/mono/glue
+
+      - name: Build .NET assemblies
+        if: env.SKIP != 'true' && matrix.build-mono
+        run: |
+          dotnet --info
+          ./modules/mono/build_scripts/build_assemblies.py --godot-output-dir=./bin --godot-platform=linuxbsd
+
+      - name: Prepare artifact
+        if: env.SKIP != 'true'
+        run: |
+          rm -rf ./bin/build_deps
+          strip bin/godot.*
+          chmod +x bin/godot.*
+
+      - name: Upload artifact
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: ${{ matrix.cache-name }}
+
+  # ---------------------------------------------------------------------------
+  # macOS (universal: arm64 + x86_64)
+  # ---------------------------------------------------------------------------
+  macos:
+    runs-on: macos-26
+    name: 🍎 ${{ matrix.name }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Editor
+            cache-name: macos-editor-mono
+            target: editor
+            build-mono: true
+
+          - name: macOS Template (Release)
+            cache-name: macos-template-release-mono
+            target: template_release
+            extra-scons-flags: debug_symbols=no
+
+          - name: macOS Template (Debug)
+            cache-name: macos-template-debug-mono
+            target: template_debug
+            extra-scons-flags: debug_symbols=no
+            debug-template: true
+
+    steps:
+      - name: Skip debug template if not requested
+        if: matrix.debug-template && !inputs.build-debug-templates
+        run: echo "SKIP=true" >> "$GITHUB_ENV"
+
+      - name: Checkout
+        if: env.SKIP != 'true'
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Restore Godot build cache
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: ${{ matrix.cache-name }}
+        continue-on-error: true
+
+      - name: Setup Python and SCons
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-deps
+
+      - name: Setup .NET SDK
+        if: env.SKIP != 'true'
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Setup Vulkan SDK
+        if: env.SKIP != 'true'
+        id: vulkan-sdk
+        run: |
+          if sh misc/scripts/install_vulkan_sdk_macos.sh; then
+            echo "VULKAN_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Vulkan SDK installation failed, building without Vulkan support."
+            echo "VULKAN_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+        continue-on-error: true
+
+      - name: Download pre-built ANGLE
+        if: env.SKIP != 'true'
+        shell: sh
+        id: angle-sdk
+        run: |
+          if python ./misc/scripts/install_angle.py; then
+            echo "ANGLE_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ANGLE SDK installation failed, building without ANGLE support."
+            echo "ANGLE_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download pre-built AccessKit
+        if: env.SKIP != 'true'
+        shell: sh
+        id: accesskit-sdk
+        run: |
+          if python3 ./misc/scripts/install_accesskit.py; then
+            echo "ACCESSKIT_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::AccessKit SDK installation failed, building without AccessKit support."
+            echo "ACCESSKIT_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compilation (x86_64)
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.extra-scons-flags }} arch=x86_64 vulkan=${{ steps.vulkan-sdk.outputs.VULKAN_ENABLED }} angle=${{ steps.angle-sdk.outputs.ANGLE_ENABLED }} accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }}
+          platform: macos
+          target: ${{ matrix.target }}
+
+      - name: Compilation (arm64)
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: ${{ env.SCONS_FLAGS }} ${{ matrix.extra-scons-flags }} arch=arm64 vulkan=${{ steps.vulkan-sdk.outputs.VULKAN_ENABLED }} angle=${{ steps.angle-sdk.outputs.ANGLE_ENABLED }} accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }}
+          platform: macos
+          target: ${{ matrix.target }}
+
+      - name: Save Godot build cache
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: ${{ matrix.cache-name }}
+        continue-on-error: true
+
+      - name: Create universal binary
+        if: env.SKIP != 'true'
+        run: |
+          lipo -create \
+            ./bin/godot.macos.${{ matrix.target }}.x86_64.mono \
+            ./bin/godot.macos.${{ matrix.target }}.arm64.mono \
+            -output ./bin/godot.macos.${{ matrix.target }}.universal.mono
+          rm ./bin/godot.macos.${{ matrix.target }}.x86_64.mono \
+             ./bin/godot.macos.${{ matrix.target }}.arm64.mono
+          rm -rf ./bin/build_deps
+          strip bin/godot.*
+          chmod +x bin/godot.*
+
+      - name: Generate C# glue
+        if: env.SKIP != 'true' && matrix.build-mono
+        run: ./bin/godot.macos.${{ matrix.target }}.universal.mono --headless --generate-mono-glue ./modules/mono/glue
+
+      - name: Build .NET assemblies
+        if: env.SKIP != 'true' && matrix.build-mono
+        run: |
+          dotnet --info
+          ./modules/mono/build_scripts/build_assemblies.py --godot-output-dir=./bin --godot-platform=macos
+
+      - name: Package editor .app bundle
+        if: env.SKIP != 'true' && matrix.build-mono
+        run: |
+          rm -rf bin/Godot.app
+          cp -r misc/dist/macos_tools.app bin/Godot.app
+          mkdir -p bin/Godot.app/Contents/MacOS
+          cp bin/godot.macos.editor.universal.mono bin/Godot.app/Contents/MacOS/Godot
+          cp -r bin/GodotSharp bin/Godot.app/Contents/Resources/
+
+      - name: Upload artifact
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: ${{ matrix.cache-name }}
+
+  # ---------------------------------------------------------------------------
+  # Windows
+  # ---------------------------------------------------------------------------
+  windows:
+    runs-on: windows-latest
+    name: 🏁 ${{ matrix.name }}
+    timeout-minutes: 120
+    env:
+      SCONS_CACHE_MSVC_CONFIG: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Windows Editor
+            cache-name: windows-editor-mono
+            target: editor
+            bin: ./bin/godot.windows.editor.x86_64.mono.exe
+            build-mono: true
+
+          - name: Windows Template (Release)
+            cache-name: windows-template-release-mono
+            target: template_release
+            bin: ./bin/godot.windows.template_release.x86_64.mono.exe
+
+          - name: Windows Template (Debug)
+            cache-name: windows-template-debug-mono
+            target: template_debug
+            bin: ./bin/godot.windows.template_debug.x86_64.mono.exe
+            debug-template: true
+
+    steps:
+      - name: Skip debug template if not requested
+        if: matrix.debug-template && !inputs.build-debug-templates
+        run: echo "SKIP=true" >> "$env:GITHUB_ENV"
+
+      - name: Checkout
+        if: env.SKIP != 'true'
+        uses: actions/checkout@v6
+        with:
+          submodules: recursive
+
+      - name: Restore Godot build cache
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-cache-restore
+        with:
+          cache-name: ${{ matrix.cache-name }}
+        continue-on-error: true
+
+      - name: Setup Python and SCons
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-deps
+
+      - name: Setup .NET SDK
+        if: env.SKIP != 'true'
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Download Direct3D 12 SDK components
+        if: env.SKIP != 'true'
+        shell: sh
+        id: d3d12-sdk
+        run: |
+          if python ./misc/scripts/install_d3d12_sdk_windows.py; then
+            echo "D3D12_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::Direct3D 12 SDK installation failed, building without D3D12 support."
+            echo "D3D12_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+        continue-on-error: true
+
+      - name: Download pre-built ANGLE
+        if: env.SKIP != 'true'
+        shell: sh
+        id: angle-sdk
+        run: |
+          if python ./misc/scripts/install_angle.py; then
+            echo "ANGLE_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::ANGLE SDK installation failed, building without ANGLE support."
+            echo "ANGLE_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Download pre-built AccessKit
+        if: env.SKIP != 'true'
+        shell: sh
+        id: accesskit-sdk
+        run: |
+          if python ./misc/scripts/install_accesskit.py; then
+            echo "ACCESSKIT_ENABLED=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::AccessKit SDK installation failed, building without AccessKit support."
+            echo "ACCESSKIT_ENABLED=no" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Compilation
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-build
+        with:
+          scons-flags: ${{ env.SCONS_FLAGS }} debug_symbols=no d3d12=${{ steps.d3d12-sdk.outputs.D3D12_ENABLED }} angle=${{ steps.angle-sdk.outputs.ANGLE_ENABLED }} accesskit=${{ steps.accesskit-sdk.outputs.ACCESSKIT_ENABLED }}
+          platform: windows
+          target: ${{ matrix.target }}
+
+      - name: Save Godot build cache
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/godot-cache-save
+        with:
+          cache-name: ${{ matrix.cache-name }}
+        continue-on-error: true
+
+      - name: Generate C# glue
+        if: env.SKIP != 'true' && matrix.build-mono
+        run: |
+          & ${{ matrix.bin }} --headless --generate-mono-glue ./modules/mono/glue
+
+      - name: Build .NET assemblies
+        if: env.SKIP != 'true' && matrix.build-mono
+        run: |
+          dotnet --info
+          python ./modules/mono/build_scripts/build_assemblies.py --godot-output-dir=./bin --godot-platform=windows
+
+      - name: Prepare artifact
+        if: env.SKIP != 'true'
+        shell: pwsh
+        run: Remove-Item bin/* -Include *.exp,*.lib,*.pdb -Force
+
+      - name: Upload artifact
+        if: env.SKIP != 'true'
+        uses: ./.github/actions/upload-artifact
+        with:
+          name: ${{ matrix.cache-name }}
