@@ -48,7 +48,7 @@ jobs:
 
       - name: Checkout
         if: env.SKIP != 'true'
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -164,7 +164,7 @@ jobs:
 
       - name: Checkout
         if: env.SKIP != 'true'
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
@@ -319,7 +319,7 @@ jobs:
 
       - name: Checkout
         if: env.SKIP != 'true'
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           submodules: recursive
 
